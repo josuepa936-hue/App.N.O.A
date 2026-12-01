@@ -8,6 +8,43 @@ const geographyBank = [
   '**02 [1, GEO13_DEF]** ¿Cuál es un factor **abiótico**? A) Jaguar. B) Humedad del suelo. C) Hongo. D) Mezquite.'
 ].join('\n\n');
 
+test('importa el banco semilla de Historia y mantiene la clave dentro del reactivo', async ({page}) => {
+  await openApp(page);
+  const markdown = [
+    '## 4. BANCO SEMILLA: 32 REACTIVOS ORIGINALES PARA NOA',
+    '### H1-Q01 · Básico · identificación',
+    '**Pregunta:** ¿Qué caracteriza al Paleolítico?',
+    '- A) Acero industrial', '- B) Herramientas líticas', '- C) Escritura', '- D) Agricultura mecanizada',
+    '<details><summary>Respuesta para NOA (ocultar durante examen)</summary>',
+    '**Clave:** B', '**Justificación:** Uso de piedra tallada.', '**Fuente:** R01', '</details>',
+    '### H1-Q02 · Intermedio · análisis',
+    '**Pregunta:** ¿Qué evidencia exige cautela?',
+    '- A) Un fósil sin contexto', '- B) Una cronología contrastada', '- C) Un mapa fechado', '- D) Una datación repetida',
+    '<details>', '**Clave:** A', '**Justificación:** Falta contexto.', '</details>',
+    '## 5. PROTOCOLO DE GENERACIÓN DE NUEVOS REACTIVOS'
+  ].join('\n');
+  const result=await page.evaluate(text=>parseMarkdownQuestionBank(text), markdown);
+  expect(result).toEqual({parsed:[
+    {ref:'H1-Q01',text:'¿Qué caracteriza al Paleolítico?',options:['Acero industrial','Herramientas líticas','Escritura','Agricultura mecanizada'],correct:1,explain:'Uso de piedra tallada.'},
+    {ref:'H1-Q02',text:'¿Qué evidencia exige cautela?',options:['Un fósil sin contexto','Una cronología contrastada','Un mapa fechado','Una datación repetida'],correct:0,explain:'Falta contexto.'}
+  ],invalid:[]});
+});
+
+test('un banco semilla sin clave o con identificadores repetidos no importa reactivos ambiguos', async ({page}) => {
+  await openApp(page);
+  const markdown=[
+    '## 4. BANCO SEMILLA: 2 REACTIVOS ORIGINALES PARA NOA',
+    '### H1-Q01 · Básico', '**Pregunta:** Primera pregunta',
+    '- A) Uno','- B) Dos','- C) Tres','- D) Cuatro','**Clave:** A',
+    '### H1-Q01 · Básico', '**Pregunta:** Otra pregunta',
+    '- A) Cinco','- B) Seis','- C) Siete','- D) Ocho','**Clave:** B',
+    '### H1-Q02 · Básico', '**Pregunta:** Sin respuesta',
+    '- A) Uno','- B) Dos','- C) Tres','- D) Cuatro'
+  ].join('\n');
+  const result=await page.evaluate(text=>parseMarkdownQuestionBank(text),markdown);
+  expect(result).toEqual({parsed:[],invalid:['H1-Q01','H1-Q01','H1-Q02']});
+});
+
 test('reconoce el banco numerado de Geografía y no presume respuestas sin la sección de claves', async ({page}) => {
   await openApp(page);
   const result = await page.evaluate(markdown => parseMarkdownQuestionBank(markdown), geographyBank);
