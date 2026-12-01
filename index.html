@@ -2672,6 +2672,118 @@ function parseNumberedMarkdownBank(lines, parsed, invalid, normalized){
   });
 }
 
+function parseSeedMarkdownBank(lines, parsed, invalid, normalized){
+  let inBank=false;
+  let block=null;
+  const seen=new Set();
+  const duplicates=new Set();
+  const candidates=[];
+  function finish(){
+    if(block)candidates.push(block);
+    block=null;
+  }
+  for(const raw of lines){
+    const line=raw.trim();
+    if(/^##\s/.test(line)){
+      finish();
+      inBank=/\bbanco semilla\b.*\breactivos\b/i.test(line);
+      continue;
+    }
+    if(!inBank)continue;
+    const heading=line.match(/^###\s+([\w.-]+-Q\d+)\b/i);
+    if(heading){
+      finish();
+      const ref=heading[1];
+      if(seen.has(ref))duplicates.add(ref);
+      seen.add(ref);
+      block={ref,text:'',options:new Map(),answer:null,explain:'',invalid:false};
+      continue;
+    }
+    if(!block)continue;
+    const question=line.match(/^\*\*Pregunta:\*\*\s*(.+)$/i);
+    const option=line.match(/^-\s+([A-D])\)\s+(.+)$/);
+    const answer=line.match(/^\*\*Clave:\*\*\s*([A-D])(?:\s|$)/i);
+    const explanation=line.match(/^\*\*Justificaci[oó]n:\*\*\s*(.+)$/i);
+    if(question){
+      if(block.text)block.invalid=true;
+      block.text=question[1];
+    }else if(option){
+      if(block.options.has(option[1]))block.invalid=true;
+      block.options.set(option[1],option[2]);
+    }else if(answer){
+      if(block.answer)block.invalid=true;
+      block.answer=answer[1].toUpperCase();
+    }else if(explanation){
+      if(block.explain)block.invalid=true;
+      block.explain=explanation[1];
+    }
+  }
+  finish();
+  for(const item of candidates){
+    const options=['A','B','C','D'].map(letter=>item.options.get(letter));
+    const correct=['A','B','C','D'].indexOf(item.answer);
+    if(item.invalid||duplicates.has(item.ref)||!item.text||options.some(option=>!option)||
+      new Set(options.map(option=>normalized(option||''))).size!==4||correct<0){
+      invalid.push(item.ref);
+    }else{
+      parsed.push({ref:item.ref,text:item.text,options,correct,explain:item.explain});
+    }
+  }
+}
+
+function parseLabeledMarkdownQuestions(lines, parsed, invalid, normalized){
+  let block=null;
+  let sequence=0;
+  const finish=()=>{
+    if(!block)return;
+    const options=['A','B','C','D'].map(letter=>block.options.get(letter));
+    const correct='ABCD'.indexOf(block.answer);
+    if(block.invalid||!block.text||options.some(option=>!option)||correct<0||
+      new Set(options.map(option=>normalized(option||''))).size!==4){
+      invalid.push(block.ref);
+    }else{
+      parsed.push({ref:block.ref,text:block.text,options,correct,explain:block.explain});
+    }
+    block=null;
+  };
+  for(const raw of lines){
+    const line=raw.trim();
+    const heading=line.match(/^#{2,6}\s+(?:pregunta|reactivo)\s*(\d+)\b[:.)-]?\s*(.*)$/i)
+      ||line.match(/^\*\*(?:pregunta|reactivo)\s*(\d+)\s*[:.)-]?\*\*\s*(.*)$/i);
+    if(heading){
+      finish();
+      sequence++;
+      block={ref:`Pregunta ${heading[1]} (${sequence})`,text:heading[2],options:new Map(),answer:null,explain:'',invalid:false};
+      continue;
+    }
+    if(/^#{1,6}\s/.test(line)){
+      finish();
+      continue;
+    }
+    if(!block)continue;
+    const question=line.match(/^(?:\*\*)?(?:pregunta|enunciado):(?:\*\*)?\s*(.+)$/i);
+    const option=line.match(/^(?:[-*]\s+)?(?:\*\*)?([A-D])[).](?:\*\*)?\s+(.+)$/i);
+    const answer=line.match(/^(?:\*\*)?(?:respuesta(?: correcta)?|clave):(?:\*\*)?\s*([A-D])(?:[).])?(?:\s|$)/i);
+    const explanation=line.match(/^(?:\*\*)?(?:explicaci[oó]n|justificaci[oó]n):(?:\*\*)?\s*(.*)$/i);
+    if(question){
+      if(block.text)block.invalid=true;
+      block.text=question[1];
+    }else if(option){
+      const letter=option[1].toUpperCase();
+      if(block.options.has(letter)||block.answer)block.invalid=true;
+      block.options.set(letter,option[2]);
+    }else if(answer){
+      if(block.answer)block.invalid=true;
+      block.answer=answer[1].toUpperCase();
+    }else if(explanation){
+      block.explain=explanation[1];
+    }else if(line&&!block.options.size&&!block.text){
+      block.text=line;
+    }
+  }
+  finish();
+}
+
 function parseMarkdownQuestionBank(markdown){
   const parsed=[], invalid=[];
   const lines=markdown.split(/\r?\n/);
@@ -2728,6 +2840,8 @@ function parseMarkdownQuestionBank(markdown){
   }
   finish();
   parseNumberedMarkdownBank(lines,parsed,invalid,normalized);
+  parseSeedMarkdownBank(lines,parsed,invalid,normalized);
+  parseLabeledMarkdownQuestions(lines,parsed,invalid,normalized);
   return {parsed,invalid};
 }
 
@@ -2739,7 +2853,7 @@ function importNoteQuestionBank(){
   if(!subject){status.textContent='Selecciona una materia de destino para los reactivos.';return;}
   const {parsed,invalid}=parseMarkdownQuestionBank(note.text);
   if(!parsed.length&&!invalid.length){
-    status.textContent='No encontré reactivos en este apunte. Puedes importar bloques con opciones A)–D) y Respuesta: A), o un banco numerado seguido de su sección de claves.';
+    status.textContent='No encontré reactivos en este apunte. Se aceptan bloques con Respuesta, bancos numerados con claves y bancos semilla con Clave.';
     return;
   }
   const existing=new Set(db.questions.filter(q=>typeof q?.text==='string'&&
