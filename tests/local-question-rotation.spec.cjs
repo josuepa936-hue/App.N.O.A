@@ -1,6 +1,65 @@
 const {test, expect} = require('@playwright/test');
 const {openApp} = require('./fixtures.cjs');
 
+const geographyBank = [
+  '## 10. Banco de 32 reactivos ORIGINALES para NOA',
+  '**Regla:** mostrar al alumno solo la pregunta y alternativas. Evaluar con la clave y explicación de la sección siguiente.',
+  '**01 [1, GEO13_TIEMPO_CLIMA]** ¿Cuál enunciado expresa un clima y no el tiempo atmosférico de un día? A) Hoy llueve. B) Una tormenta empieza en 10 minutos. C) La región presenta lluvias veraniegas y estación seca durante décadas. D) Mañana hará frío.',
+  '**02 [1, GEO13_DEF]** ¿Cuál es un factor **abiótico**? A) Jaguar. B) Humedad del suelo. C) Hongo. D) Mezquite.'
+].join('\n\n');
+
+test('reconoce el banco numerado de Geografía y no presume respuestas sin la sección de claves', async ({page}) => {
+  await openApp(page);
+  const result = await page.evaluate(markdown => parseMarkdownQuestionBank(markdown), geographyBank);
+  expect(result).toEqual({parsed:[], invalid:['01 [GEO13_TIEMPO_CLIMA]', '02 [GEO13_DEF]']});
+});
+
+test('vincula preguntas y claves numeradas y conserva el apunte y el historial después de recargar', async ({page}) => {
+  await openApp(page);
+  const markdown = [geographyBank, '## 11. Claves y explicaciones',
+    '**02. B.** La humedad del suelo es un factor abiótico.',
+    '**01. C.** El clima describe condiciones observadas durante décadas.'].join('\n\n');
+  await page.evaluate(text => {
+    db=blank();
+    db.subjects=[{id:'social',name:'EXCOBA Secundaria · Ciencias sociales'}];
+    db.notes=[{id:'geography-13',title:'Geografía — Parte 13',text,subjectId:'social'}];
+    db.attempts=[{id:'prior',score:1,total:1,answers:[]}];
+    save();
+  }, markdown);
+  await page.locator('#nav button[data-page="notes"]').click();
+  const importBank = () => page.getByRole('button',{name:'Importar reactivos del apunte',exact:true}).click();
+  const status = page.locator('#noteQuestionImportStatus');
+  await importBank();
+  await expect(status).toContainText('2 importados en EXCOBA Secundaria · Ciencias sociales · 0 duplicados · 0 inválidos');
+  await importBank();
+  await expect(status).toContainText('0 importados en EXCOBA Secundaria · Ciencias sociales · 2 duplicados');
+  await page.reload();
+  const state = await page.evaluate(() => ({questions:db.questions, note:db.notes[0].text, attemptIds:db.attempts.map(attempt=>attempt.id)}));
+  expect(state.note).toBe(markdown);
+  expect(state.attemptIds).toEqual(['prior']);
+  expect(state.questions).toMatchObject([
+    {text:'¿Cuál enunciado expresa un clima y no el tiempo atmosférico de un día?', correct:2,
+      explain:'El clima describe condiciones observadas durante décadas.'},
+    {text:'¿Cuál es un factor **abiótico**?', options:['Jaguar.','Humedad del suelo.','Hongo.','Mezquite.'], correct:1,
+      explain:'La humedad del suelo es un factor abiótico.'}
+  ]);
+});
+
+test('descarta claves duplicadas y evita tomar respuestas de otro banco con los mismos números', async ({page}) => {
+  await openApp(page);
+  const markdown = [geographyBank, '## 11. Claves y explicaciones',
+    '| 01 | C | El clima se calcula para periodos largos. |',
+    '| 01 | A | Clave incompatible. |',
+    '## 12. Otro banco de 1 reactivos',
+    '**02 [2, GEO_X]** Pregunta de otro banco. A) Primera. B) Segunda. C) Tercera. D) Cuarta.',
+    '## 13. Claves y explicaciones',
+    '| 02 | D | Explicación del segundo banco. |'].join('\n\n');
+  const result = await page.evaluate(text => parseMarkdownQuestionBank(text), markdown);
+  expect(result).toEqual({parsed:[{ref:'02 [GEO_X]',text:'Pregunta de otro banco.',
+    options:['Primera.','Segunda.','Tercera.','Cuarta.'],correct:3,explain:'Explicación del segundo banco.'}],
+    invalid:['01 [GEO13_TIEMPO_CLIMA]', '02 [GEO13_DEF]']});
+});
+
 test('la práctica de 5 recorre un banco de 2000 reactivos sin repetir los ya practicados', async ({page}) => {
   await openApp(page);
   const result = await page.evaluate(async () => {

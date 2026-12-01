@@ -2612,8 +2612,69 @@ function keywords(s){return [...new Set((s.toLowerCase().match(/[a-záéíóúñ
 function noteToFlashcards(){let n=db.notes.find(x=>x.id===document.getElementById('noteSelect').value);if(!n)return toast('Selecciona un apunte');let ss=sentences(n.text).slice(0,25),created=0;ss.forEach(s=>{let ks=keywords(s);if(!ks.length)return;let k=ks[0],front=s.replace(new RegExp(k,'i'),'_____');if(front===s)return;let topic=db.topics.find(t=>t.subjectId===n.subjectId);db.cards.push({id:uid(),topicId:topic?.id||'',front,back:k,ease:2.5,interval:0,reps:0,due:new Date().toISOString()});created++});act(`${created} flashcards creadas desde ${n.title}`);save();toast(created+' flashcards creadas')}
 function noteToQuestions(){let n=db.notes.find(x=>x.id===document.getElementById('noteSelect').value);if(!n)return toast('Selecciona un apunte');let ss=sentences(n.text),created=0;let all=ss.flatMap(keywords);ss.slice(0,20).forEach(s=>{let ks=keywords(s);if(!ks.length)return;let ans=ks[0],fake=[...new Set(all.filter(x=>x!==ans&&Math.abs(x.length-ans.length)<5))].slice(0,3);while(fake.length<3)fake.push(['proceso','estructura','función'][fake.length]||'concepto');let opts=[ans,...fake];shuffle(opts);let qtext='Completa correctamente la idea: '+s.replace(new RegExp(ans,'i'),'_____');let topic=db.topics.find(t=>t.subjectId===n.subjectId);db.questions.push({id:uid(),topicId:topic?.id||'',text:qtext,options:opts,correct:opts.indexOf(ans),explain:s});created++});act(`${created} preguntas creadas desde ${n.title}`);save();toast(created+' preguntas creadas')}
 
+function parseNumberedMarkdownBank(lines, parsed, invalid, normalized){
+  const letters='ABCD';
+  const sections=[];
+  let section;
+  for(const line of lines){
+    const heading=line.trim().match(/^#{1,6}\s+(.+)$/);
+    if(heading){
+      section={title:heading[1],lines:[]};
+      sections.push(section);
+    }else if(section){
+      section.lines.push(line);
+    }
+  }
+  sections.forEach((bank,i)=>{
+    if(!/\bbanco de (?:\d+\s+)?(?:reactivos|preguntas)\b/i.test(bank.title))return;
+    const questions=[];
+    const numbers=new Set();
+    const duplicated=new Set();
+    let question;
+    for(const raw of bank.lines){
+      const line=raw.trim();
+      if(!line||/^[-*_]{3,}$/.test(line))continue;
+      const item=line.match(/^\*\*(\d+)\s*\[\d+,\s*([\w.-]+)\]\*\*\s*(.*)$/);
+      if(item){
+        const number=Number(item[1]);
+        if(numbers.has(number))duplicated.add(number);
+        numbers.add(number);
+        question={number,ref:`${item[1]} [${item[2]}]`,body:[item[3]]};
+        questions.push(question);
+      }else if(question){
+        question.body.push(line);
+      }
+    }
+    const keys=new Map();
+    const keySection=sections[i+1];
+    if(keySection&&/\b(?:claves?|respuestas|solucionario)\b/i.test(keySection.title)){
+      for(const raw of keySection.lines){
+        const line=raw.trim();
+        // Answer keys can be numbered paragraphs or rows with number, letter and explanation.
+        const key=line.match(/^\|\s*(\d+)\s*\|\s*\*{0,2}([A-D])\*{0,2}\s*\|\s*(.*?)\s*\|$/)
+          ||line.match(/^(?:-\s+)?(?:\*\*)?(\d+)(?:\*\*)?(?:\s*[.):—–-]\s*|\s+)(?:\*\*)?([A-D])(?:\s*[.):—–-]\s*(?:\*\*)?|\*\*\s*|\s*$)\s*(.*)$/);
+        if(!key)continue;
+        const number=Number(key[1]);
+        keys.set(number,keys.has(number)?null:{correct:letters.indexOf(key[2]),explain:key[3].trim()});
+      }
+    }
+    for(const item of questions){
+      const [stem,...parts]=item.body.join('\n').split(/\s+([A-D])\)\s+/);
+      const options=[parts[1],parts[3],parts[5],parts[7]].map(value=>value?.trim()||'');
+      const key=keys.get(item.number);
+      if(!key||duplicated.has(item.number)||!stem.trim()||parts.length!==8||
+        [parts[0],parts[2],parts[4],parts[6]].join('')!==letters||options.includes('')||new Set(options.map(normalized)).size!==4){
+        invalid.push(item.ref);
+      }else{
+        parsed.push({ref:item.ref,text:stem.trim(),options,...key});
+      }
+    }
+  });
+}
+
 function parseMarkdownQuestionBank(markdown){
   const parsed=[], invalid=[];
+  const lines=markdown.split(/\r?\n/);
   let block=null;
   const normalized=value=>value.normalize('NFC').trim().replace(/\s+/g,' ');
   function finish(){
@@ -2628,7 +2689,7 @@ function parseMarkdownQuestionBank(markdown){
       parsed.push({ref:block.ref,text,options,correct,explain:block.explanation.join('\n').trim()});
     }
   }
-  for(const raw of markdown.split(/\r?\n/)){
+  for(const raw of lines){
     const line=raw.trim();
     if(!line||/^[-*_]{3,}$/.test(line))continue;
     if(/^#{1,6}\s/.test(line)){
@@ -2666,6 +2727,7 @@ function parseMarkdownQuestionBank(markdown){
     }
   }
   finish();
+  parseNumberedMarkdownBank(lines,parsed,invalid,normalized);
   return {parsed,invalid};
 }
 
@@ -2677,7 +2739,7 @@ function importNoteQuestionBank(){
   if(!subject){status.textContent='Selecciona una materia de destino para los reactivos.';return;}
   const {parsed,invalid}=parseMarkdownQuestionBank(note.text);
   if(!parsed.length&&!invalid.length){
-    status.textContent='No encontré bloques de reactivos. Usa un encabezado como ### BIO-5.3-C01 | Intermedia, opciones A)–D) y la línea Respuesta: A).';
+    status.textContent='No encontré reactivos en este apunte. Puedes importar bloques con opciones A)–D) y Respuesta: A), o un banco numerado seguido de su sección de claves.';
     return;
   }
   const existing=new Set(db.questions.filter(q=>typeof q?.text==='string'&&
