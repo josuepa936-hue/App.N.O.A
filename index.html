@@ -2784,6 +2784,62 @@ function parseLabeledMarkdownQuestions(lines, parsed, invalid, normalized){
   finish();
 }
 
+function parsePracticeMarkdownBanks(lines, parsed, invalid, normalized){
+  const sections=[];
+  let section=null;
+  for(const raw of lines){
+    const heading=raw.trim().match(/^##\s+(.+)$/);
+    if(heading){section={title:heading[1],lines:[]};sections.push(section);}
+    else if(section)section.lines.push(raw.trim());
+  }
+  for(const section of sections){
+    if(!/\b(?:banco|ejercicios|autoevaluaci[oó]n)\b/i.test(section.title))continue;
+    const questions=[];
+    const keys=new Map();
+    let current=null;
+    for(const line of section.lines){
+      const item=line.match(/^\*\*([A-Z]?\d{1,2})[.)]\*\*\s*(.*)$/i)
+        ||line.match(/^(\d{1,2})\.\s+(.+)$/)
+        ||line.match(/^\*\*(E\d{1,2})\s+[—-][^*]*\*\*\s*(.*)$/i)
+        ||line.match(/^\*\*([A-Z]\d{1,2}-\d{1,2})\s*\|[^*]+\*\*\.?\s*(.*)$/i);
+      if(item){
+        current={ref:item[1],body:[item[2]]};
+        questions.push(current);
+        continue;
+      }
+      if(current && line && !/^###\s/.test(line) && !/^\|/.test(line))current.body.push(line);
+      const table=line.match(/^\|\s*([\w-]+)\s*\|\s*([A-D])\s*\|\s*(.*?)\s*\|/i);
+      const bullet=line.match(/^-\s+\*\*([A-Z]?\d{1,2})\s+([A-D])\.\*\*\s*(.*)$/i);
+      const key=table||bullet;
+      if(key){
+        const id=key[1].replace(/^0+(?=\d)/,'').toUpperCase();
+        keys.set(id,keys.has(id)?null:{answer:key[2].toUpperCase(),explain:key[3]});
+      }
+    }
+    for(const item of questions){
+      let body=item.body.join(' ').trim();
+      const inlineKey=body.match(/\*\*Clave:\*\*\s*([A-D])\.?/i);
+      const inlineExplanation=body.match(/\*\*Explicaci[oó]n:\*\*\s*(.*)$/i);
+      if(inlineKey)body=body.slice(0,inlineKey.index).trim();
+      const markers=[...body.matchAll(/(?:^|\s)(?:\*\*)?([A-D])\)(?:\*\*)?\s*/g)];
+      const key=keys.get(item.ref.replace(/^0+(?=\d)/,'').toUpperCase())
+        ||(inlineKey?{answer:inlineKey[1].toUpperCase(),explain:inlineExplanation?.[1]||''}:null);
+      if(markers.length!==4||markers.map(match=>match[1]).join('')!=='ABCD'){
+        invalid.push(item.ref);
+        continue;
+      }
+      const text=body.slice(0,markers[0].index).trim();
+      const options=markers.map((match,index)=>body.slice(match.index+match[0].length,markers[index+1]?.index??body.length).trim().replace(/\s*[·;]\s*$/,''));
+      const correct='ABCD'.indexOf(key?.answer);
+      if(!text||options.some(option=>!option)||new Set(options.map(normalized)).size!==4||correct<0){
+        invalid.push(item.ref);
+      }else{
+        parsed.push({ref:item.ref,text,options,correct,explain:key.explain.trim()});
+      }
+    }
+  }
+}
+
 function parseMarkdownQuestionBank(markdown){
   const parsed=[], invalid=[];
   const lines=markdown.split(/\r?\n/);
@@ -2842,6 +2898,7 @@ function parseMarkdownQuestionBank(markdown){
   parseNumberedMarkdownBank(lines,parsed,invalid,normalized);
   parseSeedMarkdownBank(lines,parsed,invalid,normalized);
   parseLabeledMarkdownQuestions(lines,parsed,invalid,normalized);
+  parsePracticeMarkdownBanks(lines,parsed,invalid,normalized);
   return {parsed,invalid};
 }
 
@@ -2885,7 +2942,7 @@ function importNoteQuestionBank(){
     renderAll();
     document.getElementById('noteSelect').value=note.id;
   }
-  status.textContent=`${additions.length} importados en ${subject.name} · ${duplicates} duplicados · ${invalid.length} ${invalid.length===1?'inválido':'inválidos'}.`
+  status.textContent=`${additions.length} importados en ${subject.name} · ${duplicates} duplicados · ${invalid.length} no importables con opciones y clave verificable.`
     +(invalid.length?` Revisa: ${invalid.slice(0,5).join(', ')}${invalid.length>5?'…':''}.`:'');
 }
 
