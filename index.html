@@ -591,6 +591,14 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px 8px;border-bottom:1
           <button class="btn" onclick="noteToFlashcards()">Crear flashcards</button>
           <button class="btn" onclick="noteToQuestions()">Crear preguntas</button>
         </div>
+        <div class="field" style="margin-top:12px">
+          <label for="noteQuestionSubject">Materia de destino para importar reactivos</label>
+          <select id="noteQuestionSubject"></select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" onclick="importNoteQuestionBank()">Importar reactivos del apunte</button>
+        </div>
+        <p id="noteQuestionImportStatus" class="small" role="status" aria-live="polite"></p>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Apuntes guardados</h3><div id="noteList" class="list"></div></div>
@@ -904,6 +912,10 @@ function renderSelects(){
  let subj='<option value="">Todas</option>'+db.subjects.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
  ['examSubject'].forEach(id=>document.getElementById(id).innerHTML=subj);
  document.getElementById('noteSubject').innerHTML='<option value="">Sin materia</option>'+db.subjects.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+ const destination=document.getElementById('noteQuestionSubject');
+ const selected=destination.value;
+ destination.innerHTML='<option value="">Materia del apunte</option>'+db.subjects.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+ destination.value=db.subjects.some(s=>s.id===selected)?selected:'';
  let topics='<option value="">Sin tema</option>'+db.topics.map(t=>`<option value="${t.id}">${esc(subjectBy(t.subjectId)?.name||'')} — ${esc(t.name)}</option>`).join('');
  document.getElementById('flashTopic').innerHTML=topics;document.getElementById('qTopic').innerHTML=topics;
  document.getElementById('noteSelect').innerHTML=db.notes.map(n=>`<option value="${n.id}">${esc(n.title)}</option>`).join('');
@@ -1340,42 +1352,37 @@ function startExam(){
   }
 
 
-  // =====================================
-  // PRIORIZAR DEBILIDADES
-  // =====================================
-
-  pool.sort((a,b) =>
-
-    priority(
-      topicBy(b.topicId) ||
-      {attempts:0,correct:0}
-    )
-
-    -
-
-    priority(
-      topicBy(a.topicId) ||
-      {attempts:0,correct:0}
-    )
-
-  );
-
-
-  const candidates =
-    pool.slice(
-      0,
-      Math.min(
-        pool.length,
-        Math.max(count * 2,count)
-      )
-    );
-
-
-  shuffle(candidates);
-
-
-  return beginExamQueue(candidates.slice(0,count),'Simulacro',
+  return beginExamQueue(selectLocalPracticeQuestions(pool,count),'Simulacro',
     {version:1,mode:'manual',requestedCount:count,completion:'partial'});
+}
+
+function practiceQuestionHistory(){
+  const history=new Map();
+  for(const [index,attempt] of db.attempts.entries()){
+    for(const answer of Array.isArray(attempt?.answers) ? attempt.answers : []){
+      if(typeof answer?.questionId==='string' && !(answer.omitted && answer.presented===false)){
+        history.set(answer.questionId,index);
+      }
+    }
+  }
+  // Starting a new practice can replace an unfinished one. Rotate away from its queue.
+  if(examIndex<examQueue.length){
+    for(const question of examQueue)history.set(question.id,db.attempts.length);
+  }
+  return history;
+}
+
+function selectLocalPracticeQuestions(pool,count,history=practiceQuestionHistory()){
+  const priorities=new Map();
+  const candidates=pool.map(question=>{
+    if(!priorities.has(question.topicId)){
+      priorities.set(question.topicId,priority(topicBy(question.topicId) || {attempts:0,correct:0}));
+    }
+    return {question, lastSeen:history.get(question.id) ?? -1, priority:priorities.get(question.topicId)};
+  });
+  shuffle(candidates);
+  candidates.sort((a,b)=>a.lastSeen-b.lastSeen || b.priority-a.priority);
+  return candidates.slice(0,count).map(candidate=>candidate.question);
 }
 
 function judgeReviewHTML(answer){
@@ -2605,6 +2612,107 @@ function keywords(s){return [...new Set((s.toLowerCase().match(/[a-záéíóúñ
 function noteToFlashcards(){let n=db.notes.find(x=>x.id===document.getElementById('noteSelect').value);if(!n)return toast('Selecciona un apunte');let ss=sentences(n.text).slice(0,25),created=0;ss.forEach(s=>{let ks=keywords(s);if(!ks.length)return;let k=ks[0],front=s.replace(new RegExp(k,'i'),'_____');if(front===s)return;let topic=db.topics.find(t=>t.subjectId===n.subjectId);db.cards.push({id:uid(),topicId:topic?.id||'',front,back:k,ease:2.5,interval:0,reps:0,due:new Date().toISOString()});created++});act(`${created} flashcards creadas desde ${n.title}`);save();toast(created+' flashcards creadas')}
 function noteToQuestions(){let n=db.notes.find(x=>x.id===document.getElementById('noteSelect').value);if(!n)return toast('Selecciona un apunte');let ss=sentences(n.text),created=0;let all=ss.flatMap(keywords);ss.slice(0,20).forEach(s=>{let ks=keywords(s);if(!ks.length)return;let ans=ks[0],fake=[...new Set(all.filter(x=>x!==ans&&Math.abs(x.length-ans.length)<5))].slice(0,3);while(fake.length<3)fake.push(['proceso','estructura','función'][fake.length]||'concepto');let opts=[ans,...fake];shuffle(opts);let qtext='Completa correctamente la idea: '+s.replace(new RegExp(ans,'i'),'_____');let topic=db.topics.find(t=>t.subjectId===n.subjectId);db.questions.push({id:uid(),topicId:topic?.id||'',text:qtext,options:opts,correct:opts.indexOf(ans),explain:s});created++});act(`${created} preguntas creadas desde ${n.title}`);save();toast(created+' preguntas creadas')}
 
+function parseMarkdownQuestionBank(markdown){
+  const parsed=[], invalid=[];
+  let block=null;
+  const normalized=value=>value.normalize('NFC').trim().replace(/\s+/g,' ');
+  function finish(){
+    if(!block)return;
+    const options=['A','B','C','D'].map(letter=>block.options.get(letter));
+    const correct=['A','B','C','D'].indexOf(block.answer);
+    const text=block.stem.join('\n').trim();
+    if(block.invalid||!text||options.some(option=>!option)||new Set(options.map(option=>normalized(option||''))).size!==4||
+      correct<0||block.answerText&&normalized(block.answerText)!==normalized(options[correct])){
+      invalid.push(block.ref);
+    }else{
+      parsed.push({ref:block.ref,text,options,correct,explain:block.explanation.join('\n').trim()});
+    }
+  }
+  for(const raw of markdown.split(/\r?\n/)){
+    const line=raw.trim();
+    if(!line||/^[-*_]{3,}$/.test(line))continue;
+    if(/^#{1,6}\s/.test(line)){
+      finish();
+      // Require an explicit document reference, such as BIO-5.3-C01.
+      const heading=line.match(/^###\s+([\w.-]+-[\w.-]+)(?:\s*\|.*)?\s*$/);
+      block=heading?{ref:heading[1],stem:[],options:new Map(),answer:null,answerText:'',explanation:[],section:'stem',invalid:false}:null;
+      continue;
+    }
+    if(!block)continue;
+    const option=line.match(/^([A-D])[).]\s+(.+)$/);
+    const answer=line.match(/^Respuesta:\s*([A-D])(?:[).])?(?:\s+(.+))?$/i);
+    const explanation=line.match(/^Explicaci[oó]n:\s*(.*)$/i);
+    if(option){
+      if(!['stem','options'].includes(block.section)||block.options.has(option[1]))block.invalid=true;
+      block.options.set(option[1],option[2]);
+      block.section='options';
+    }else if(answer){
+      if(block.answer||block.section!=='options')block.invalid=true;
+      block.answer=answer[1].toUpperCase();
+      block.answerText=answer[2]||'';
+      block.section='answer';
+    }else if(explanation){
+      if(block.section!=='answer')block.invalid=true;
+      block.explanation.push(explanation[1]);
+      block.section='explanation';
+    }else if(/^Origen\s*:/i.test(line)&&block.answer){
+      block.section='origin';
+    }else if(block.section==='stem'){
+      block.stem.push(line);
+    }else if(block.section==='explanation'){
+      block.explanation.push(line);
+    }else{
+      block.invalid=true;
+    }
+  }
+  finish();
+  return {parsed,invalid};
+}
+
+function importNoteQuestionBank(){
+  const status=document.getElementById('noteQuestionImportStatus');
+  const note=db.notes.find(item=>item.id===document.getElementById('noteSelect').value);
+  if(!note){status.textContent='Selecciona un apunte guardado.';return;}
+  const subject=subjectBy(document.getElementById('noteQuestionSubject').value||note.subjectId);
+  if(!subject){status.textContent='Selecciona una materia de destino para los reactivos.';return;}
+  const {parsed,invalid}=parseMarkdownQuestionBank(note.text);
+  if(!parsed.length&&!invalid.length){
+    status.textContent='No encontré bloques de reactivos. Usa un encabezado como ### BIO-5.3-C01 | Intermedia, opciones A)–D) y la línea Respuesta: A).';
+    return;
+  }
+  const existing=new Set(db.questions.filter(q=>typeof q?.text==='string'&&
+    Array.isArray(q.options)&&q.options.every(option=>typeof option==='string')&&topicBy(q.topicId)?.subjectId===subject.id)
+    .map(localQuestionContentKey));
+  const topicName='Reactivos de Biblioteca';
+  const topic=db.topics.find(item=>item.subjectId===subject.id&&item.name===topicName&&!item.syllabusCode)
+    || {id:uid(),subjectId:subject.id,name:topicName,attempts:0,correct:0};
+  const additions=[];
+  let duplicates=0;
+  for(const {ref,text,options,correct,explain} of parsed){
+    const key=localQuestionContentKey({text,options});
+    if(existing.has(key)){duplicates++;continue;}
+    existing.add(key);
+    additions.push({id:uid(),topicId:topic.id,text,options,correct,explain,source:`Biblioteca · ${note.title} · ${ref}`});
+  }
+  if(additions.length){
+    const topics=db.topics.includes(topic)?db.topics:[...db.topics,topic];
+    const questions=[...db.questions,...additions];
+    try{
+      localStorage.setItem(KEY,JSON.stringify({...db,topics,questions}));
+    }catch{
+      status.textContent='No se pudo guardar la importación. El banco conserva sus datos anteriores.';
+      return;
+    }
+    db.topics=topics;
+    db.questions=questions;
+    document.getElementById('saveState').textContent='Guardado automático ✓';
+    renderAll();
+    document.getElementById('noteSelect').value=note.id;
+  }
+  status.textContent=`${additions.length} importados en ${subject.name} · ${duplicates} duplicados · ${invalid.length} ${invalid.length===1?'inválido':'inválidos'}.`
+    +(invalid.length?` Revisa: ${invalid.slice(0,5).join(', ')}${invalid.length>5?'…':''}.`:'');
+}
+
 function addMsg(cls,text){let c=document.getElementById('chat');c.innerHTML+=`<div class="msg ${cls}">${esc(text)}</div>`;c.scrollTop=c.scrollHeight}
 async function askCoach(){
   let inp=document.getElementById('coachInput'),q=inp.value.trim();if(!q)return;
@@ -2982,9 +3090,7 @@ function findTopicTarget(target){
   return cand[0]?.score>0?cand[0].t:null;
 }
 function selectQuestionsForSubject(sid,count){
-  let pool=db.questions.filter(q=>topicBy(q.topicId)?.subjectId===sid);
-  pool.sort((a,b)=>priority(topicBy(b.topicId)||{attempts:0,correct:0})-priority(topicBy(a.topicId)||{attempts:0,correct:0}));
-  const top=pool.slice(0,Math.min(pool.length,Math.max(count*3,count)));shuffle(top);return top.slice(0,count);
+  return selectLocalPracticeQuestions(db.questions.filter(q=>topicBy(q.topicId)?.subjectId===sid),count);
 }
 function rejectGenericCompleteExam(){toast('Para 180 reactivos usa Entrenamiento completo 180 en Comandos; requiere veinte válidos únicos por materia.');return false;}
 // Start intent is validated before touching any live exam/provenance/checkpoint.
@@ -3108,14 +3214,18 @@ function startExamForTarget(target,count=10){
   if(t){
     let pool=db.questions.filter(q=>q.topicId===t.id);
     if(!pool.length)generateQuestionsFromSyllabus();
-    pool=db.questions.filter(q=>q.topicId===t.id);shuffle(pool);
-    return beginExamQueue(pool.slice(0,Math.min(count,pool.length)),'Simulacro',{version:1,mode:'legacy-partial',requestedCount:count,completion:'partial',allowShortfall:true});
+    pool=db.questions.filter(q=>q.topicId===t.id);
+    return beginExamQueue(selectLocalPracticeQuestions(pool,count),'Simulacro',{version:1,mode:'legacy-partial',requestedCount:count,completion:'partial',allowShortfall:true});
   }
   toast('No encontré esa materia. Carga o crea el temario primero.');
   speak('No encontré esa materia todavía. Puedes cargar el temario EXCOBA o agregar tus propios temas.');
 }
 function sampleBalanced(subjects,countEach){
   let out=[];subjects.forEach(s=>out.push(...selectQuestionsForSubject(s.id,countEach)));shuffle(out);return out;
+}
+function localQuestionContentKey(question){
+  const normalize=value=>value.normalize('NFC').trim().replace(/\s+/g,' ');
+  return JSON.stringify([normalize(question.text),question.options.map(normalize).sort()]);
 }
 function uniqueLocalExcobaQuestions(questions,subjects,database=db){
   const ids=new Map(), content=new Set(), unique=[];
@@ -3127,7 +3237,7 @@ function uniqueLocalExcobaQuestions(questions,subjects,database=db){
       !Number.isInteger(q.correct)||q.correct<0||q.correct>=q.options.length)continue;
     const name=database.subjects.find(s=>s.id===database.topics.find(t=>t.id===q.topicId)?.subjectId)?.name;
     if(!subjects.some(s=>s.value===name)||q.subject&&q.subject!==name)continue;
-    const identity=JSON.stringify([q.text.normalize('NFC').trim().replace(/\s+/g,' '),q.options.map(o=>o.normalize('NFC').trim().replace(/\s+/g,' ')).sort()]);
+    const identity=localQuestionContentKey(q);
     if(content.has(identity))continue;content.add(identity);unique.push(q);
   }
   return unique;
@@ -3147,11 +3257,11 @@ function startExcobaExam(total=45){
   const subjects=window.NOA_EXCOBA_PREPARATION?.examSubjects(window.NOA_EXCOBA_PREPARATION.selected())||window.NOA_EXCOBA_V4?.subjects;
   if(!Array.isArray(subjects)||subjects.length!==9)return toast('El catálogo EXCOBA aún no está disponible.');
   const each=total===180?20:5,unique=uniqueLocalExcobaQuestions(db.questions,subjects);
-  const queue=[],missing=[];
+  const queue=[],missing=[],history=practiceQuestionHistory();
   for(const subject of subjects){
     const pool=unique.filter(q=>subjectBy(topicBy(q.topicId)?.subjectId)?.name===subject.value);
     if(pool.length<each)missing.push(subject.label+': '+pool.length+'/'+each+' (faltan '+(each-pool.length)+')');
-    queue.push(...pool.slice(0,each));
+    queue.push(...selectLocalPracticeQuestions(pool,each,history));
   }
   if(missing.length||!validateLocalExcobaQueue(queue,total).valid)return toast('No se inició el entrenamiento '+total+'. Faltan reactivos válidos únicos: '+missing.join('; '));
   shuffle(queue);return beginExamQueue(queue,'Simulacro',{version:1,mode:'excoba-local',requestedCount:total,completion:'complete'});
@@ -3325,7 +3435,7 @@ function handleExcobaTrainingCommand(raw){
   if(!Array.isArray(subjects)){toast('El catálogo EXCOBA aún no está disponible.');return true;}
   const pool=uniqueLocalExcobaQuestions(db.questions,subjects);
   if(pool.length<count){toast('No se inició el entrenamiento parcial: hay '+pool.length+' de '+count+' reactivos válidos únicos.');return true;}
-  beginExamQueue(pool.slice(0,count),'Simulacro',{version:1,mode:'legacy-partial',requestedCount:count,completion:'partial'});return true;
+  beginExamQueue(selectLocalPracticeQuestions(pool,count),'Simulacro',{version:1,mode:'legacy-partial',requestedCount:count,completion:'partial'});return true;
 }
 function readExamCommandQuantity(raw,defaultCount=10,excobaScope=false,context=examQuantityContext()){
   const result=parseExcobaTrainingCount(raw,defaultCount,context);
