@@ -599,6 +599,27 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px 8px;border-bottom:1
           <button class="btn" onclick="importNoteQuestionBank()">Importar reactivos del apunte</button>
         </div>
         <p id="noteQuestionImportStatus" class="small" role="status" aria-live="polite"></p>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="freePracticeStart" type="button">Practicar respuestas libres del apunte</button>
+        </div>
+        <div id="freePractice" class="item" style="margin-top:12px;display:none">
+          <p id="freePracticeProgress" class="small"></p>
+          <p id="freePracticeQuestion"></p>
+          <label for="freePracticeDraft">Tu respuesta</label>
+          <textarea id="freePracticeDraft" style="width:100%" aria-describedby="freePracticeProgress"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn" id="freePracticeReveal" type="button">Ver respuesta comentada</button>
+            <button class="btn" id="freePracticePrevious" type="button">Anterior</button>
+            <button class="btn" id="freePracticeNext" type="button">Siguiente</button>
+          </div>
+          <p id="freePracticeAnswer" style="white-space:pre-wrap" hidden></p>
+          <div class="row" id="freePracticeRatings" style="margin-top:8px" hidden>
+            <button class="btn" data-free-rating="correcta" type="button">Correcta</button>
+            <button class="btn" data-free-rating="parcial" type="button">Parcial</button>
+            <button class="btn" data-free-rating="repasar" type="button">Repasar</button>
+          </div>
+          <p id="freePracticeStatus" class="small" role="status" aria-live="polite"></p>
+        </div>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Apuntes guardados</h3><div id="noteList" class="list"></div></div>
@@ -4114,6 +4135,7 @@ renderTimer();renderAll();addMsg('noa','Hola. Soy NOA. Ahora también puedes hab
 <script src="./excoba_patch_v27_learning_progress_ui.js"></script>
 <script src="./excoba_patch_v27_study_recommendations.js"></script>
 <script src="./excoba_patch_v27_study_recommendations_ui.js"></script>
+<script src="./excoba_patch_free_response_practice.js"></script>
 <script>
 function initializeLegacyAcademicIndicators(){renderLegacyAcademicIndicators();}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initializeLegacyAcademicIndicators,{once:true});
