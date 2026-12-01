@@ -8,6 +8,31 @@ const geographyBank = [
   '**02 [1, GEO13_DEF]** ¿Cuál es un factor **abiótico**? A) Jaguar. B) Humedad del suelo. C) Hongo. D) Mezquite.'
 ].join('\n\n');
 
+test('importa variantes de Geografía con claves en tabla, viñetas y enunciado', async ({page}) => {
+  await openApp(page);
+  const markdown=[
+    '## 11. Autoevaluación original tipo admisión',
+    '**P1.** ¿Qué indica el clima?  ',
+    'A) Un minuto · B) Un patrón prolongado · C) Una hora · D) Un día',
+    '### Clave razonada', '- **P1 B.** Describe muchos años.',
+    '## 8. Banco de reactivos originales',
+    '1. ¿Qué es un mapa? **A)** Una representación **B)** Un planeta **C)** Una roca **D)** Un río.',
+    '### Clave razonada', '| 1 | A | Representa el espacio. |',
+    '## 6. Banco original de reactivos',
+    '**G11-01 | mapas | concepto.** ¿Qué guía los símbolos? A) Leyenda; B) Latitud; C) Marea; D) Estación. **Clave:** A. **Explicación:** La leyenda identifica la simbología.',
+    '## 7. Ejercicios de respuesta libre',
+    '**E01 — Escala.** Calcula la distancia en kilómetros.',
+    '### Respuestas comentadas', '| E01 | 7 km | Cálculo de escala. |'
+  ].join('\n');
+  const result=await page.evaluate(text=>parseMarkdownQuestionBank(text),markdown);
+  expect(result.parsed).toHaveLength(3);
+  expect(result.parsed.map(question=>question.correct)).toEqual([1,0,0]);
+  expect(result.parsed.map(question=>question.explain)).toEqual([
+    'Describe muchos años.','Representa el espacio.','La leyenda identifica la simbología.'
+  ]);
+  expect(result.invalid).toEqual(['E01']);
+});
+
 test('acepta preguntas Markdown etiquetadas y rechaza claves ausentes', async ({page}) => {
   await openApp(page);
   const markdown=[
@@ -85,7 +110,7 @@ test('vincula preguntas y claves numeradas y conserva el apunte y el historial d
   const importBank = () => page.getByRole('button',{name:'Importar reactivos del apunte',exact:true}).click();
   const status = page.locator('#noteQuestionImportStatus');
   await importBank();
-  await expect(status).toContainText('2 importados en EXCOBA Secundaria · Ciencias sociales · 0 duplicados · 0 inválidos');
+  await expect(status).toContainText('2 importados en EXCOBA Secundaria · Ciencias sociales · 0 duplicados · 0 no importables con opciones y clave verificable');
   await importBank();
   await expect(status).toContainText('0 importados en EXCOBA Secundaria · Ciencias sociales · 2 duplicados');
   await page.reload();
@@ -204,7 +229,7 @@ test('importa 2000 bloques Markdown desde un apunte y conserva la pregunta y cla
   const importBank=()=>page.getByRole('button',{name:'Importar reactivos del apunte',exact:true}).click();
   await importBank();
   const status=page.locator('#noteQuestionImportStatus');
-  await expect(status).toHaveText('2000 importados en Biología · 0 duplicados · 1 inválido. Revisa: BIO-ERROR.');
+  await expect(status).toHaveText('2000 importados en Biología · 0 duplicados · 1 no importables con opciones y clave verificable. Revisa: BIO-ERROR.');
   const state=await page.evaluate(()=>({first:db.questions[1], count:db.questions.length, topics:db.topics, history:db.attempts,
     previous:db.questions[0], noteSubject:db.notes[0].subjectId, notes:db.notes.length}));
   expect(state.first).toMatchObject({text:'¿Qué proteína eucariota cumple una función análoga a SSB?',options:['RPA','PCNA','Pol α','Telomerasa'],
@@ -218,7 +243,7 @@ test('importa 2000 bloques Markdown desde un apunte y conserva la pregunta y cla
   expect(state.notes).toBe(1);
   expect(state.noteSubject).toBe('');
   await importBank();
-  await expect(status).toContainText('0 importados en Biología · 2000 duplicados · 1 inválido');
+  await expect(status).toContainText('0 importados en Biología · 2000 duplicados · 1 no importables con opciones y clave verificable');
   await page.reload();
   await page.evaluate(()=>{
     document.getElementById('examSubject').value='bank-bio';
