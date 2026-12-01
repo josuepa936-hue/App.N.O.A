@@ -8,6 +8,24 @@ const geographyBank = [
   '**02 [1, GEO13_DEF]** ¿Cuál es un factor **abiótico**? A) Jaguar. B) Humedad del suelo. C) Hongo. D) Mezquite.'
 ].join('\n\n');
 
+test('acepta preguntas Markdown etiquetadas y rechaza claves ausentes', async ({page}) => {
+  await openApp(page);
+  const markdown=[
+    '### Pregunta 1', '¿Qué caracteriza al Paleolítico?',
+    '- A) Acero', '- B) Piedra tallada', '- C) Internet', '- D) Escritura',
+    'Respuesta correcta: B', 'Explicación: Uso de herramientas líticas.',
+    '### Reactivo 2', 'Pregunta: ¿Qué opción es correcta?',
+    'A. Uno', 'B. Dos', 'C. Tres', 'D. Cuatro', 'Clave: C',
+    '### Pregunta 3', 'Sin clave', 'A) Uno', 'B) Dos', 'C) Tres', 'D) Cuatro'
+  ].join('\n');
+  const result=await page.evaluate(text=>parseMarkdownQuestionBank(text),markdown);
+  expect(result.parsed).toMatchObject([
+    {text:'¿Qué caracteriza al Paleolítico?',correct:1,explain:'Uso de herramientas líticas.'},
+    {text:'¿Qué opción es correcta?',correct:2}
+  ]);
+  expect(result.invalid).toEqual(['Pregunta 3 (3)']);
+});
+
 test('importa el banco semilla de Historia y mantiene la clave dentro del reactivo', async ({page}) => {
   await openApp(page);
   const markdown = [

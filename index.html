@@ -2731,6 +2731,59 @@ function parseSeedMarkdownBank(lines, parsed, invalid, normalized){
   }
 }
 
+function parseLabeledMarkdownQuestions(lines, parsed, invalid, normalized){
+  let block=null;
+  let sequence=0;
+  const finish=()=>{
+    if(!block)return;
+    const options=['A','B','C','D'].map(letter=>block.options.get(letter));
+    const correct='ABCD'.indexOf(block.answer);
+    if(block.invalid||!block.text||options.some(option=>!option)||correct<0||
+      new Set(options.map(option=>normalized(option||''))).size!==4){
+      invalid.push(block.ref);
+    }else{
+      parsed.push({ref:block.ref,text:block.text,options,correct,explain:block.explain});
+    }
+    block=null;
+  };
+  for(const raw of lines){
+    const line=raw.trim();
+    const heading=line.match(/^#{2,6}\s+(?:pregunta|reactivo)\s*(\d+)\b[:.)-]?\s*(.*)$/i)
+      ||line.match(/^\*\*(?:pregunta|reactivo)\s*(\d+)\s*[:.)-]?\*\*\s*(.*)$/i);
+    if(heading){
+      finish();
+      sequence++;
+      block={ref:`Pregunta ${heading[1]} (${sequence})`,text:heading[2],options:new Map(),answer:null,explain:'',invalid:false};
+      continue;
+    }
+    if(/^#{1,6}\s/.test(line)){
+      finish();
+      continue;
+    }
+    if(!block)continue;
+    const question=line.match(/^(?:\*\*)?(?:pregunta|enunciado):(?:\*\*)?\s*(.+)$/i);
+    const option=line.match(/^(?:[-*]\s+)?(?:\*\*)?([A-D])[).](?:\*\*)?\s+(.+)$/i);
+    const answer=line.match(/^(?:\*\*)?(?:respuesta(?: correcta)?|clave):(?:\*\*)?\s*([A-D])(?:[).])?(?:\s|$)/i);
+    const explanation=line.match(/^(?:\*\*)?(?:explicaci[oó]n|justificaci[oó]n):(?:\*\*)?\s*(.*)$/i);
+    if(question){
+      if(block.text)block.invalid=true;
+      block.text=question[1];
+    }else if(option){
+      const letter=option[1].toUpperCase();
+      if(block.options.has(letter)||block.answer)block.invalid=true;
+      block.options.set(letter,option[2]);
+    }else if(answer){
+      if(block.answer)block.invalid=true;
+      block.answer=answer[1].toUpperCase();
+    }else if(explanation){
+      block.explain=explanation[1];
+    }else if(line&&!block.options.size&&!block.text){
+      block.text=line;
+    }
+  }
+  finish();
+}
+
 function parseMarkdownQuestionBank(markdown){
   const parsed=[], invalid=[];
   const lines=markdown.split(/\r?\n/);
@@ -2788,6 +2841,7 @@ function parseMarkdownQuestionBank(markdown){
   finish();
   parseNumberedMarkdownBank(lines,parsed,invalid,normalized);
   parseSeedMarkdownBank(lines,parsed,invalid,normalized);
+  parseLabeledMarkdownQuestions(lines,parsed,invalid,normalized);
   return {parsed,invalid};
 }
 
